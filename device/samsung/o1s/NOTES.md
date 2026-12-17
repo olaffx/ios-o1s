@@ -225,3 +225,10 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   - The s2mps23 keys driver reads the PWRON register through that MFD bus.
   Implementing the XNU ACPM client is the next task; the Linux source is
   the reference and the SRAM geometry must be read at runtime.
+- Shim flow reordered for userspace boots: the UFS/GPT probe (and DECON
+  probe) now run before the payload load, so the persistent markers are
+  available even when XNU takes over; loader.c writes marker 0x36 right
+  before jumping into XNU. Userspace boot image built:
+  shim/out/o1s-userspace-boot.img (stock BOOT header + marker shim + XNU
+  a901f5ae + o1s ADT + sweet-init mockfs ramdisk, rd=md0, cpus=8),
+  SHA256 42510f82...3673.

@@ -418,13 +418,9 @@ void shim_main(uint64_t dtb)
 	watchdog_quiet();
 	con_skip();
 
-	/* A payload in the initrd means: boot it (MMU stays off). */
-	stage = "loader";
-	const char *why = loader_boot(dtb);
-	con_str("LOADER", why);
-	con_skip();
-
-	/* No payload: probe the internal UFS while the MMU is still off. */
+	/* Probe the internal UFS while the MMU is still off: it also records
+	 * the BOOT partition for the persistent markers, which is what makes
+	 * a userspace boot diagnosable without any display output. */
 	stage = "ufs";
 	test_ufs();
 	mark(0x30);	/* UFS probe done (also records the BOOT partition) */
@@ -447,6 +443,12 @@ void shim_main(uint64_t dtb)
 	delay_ms(20);
 	uint32_t fc2 = rd32(0x19F00004u);
 	mark4(0x31, fc1 - fc0, fc2 - fc1, up, rd32(0x19F00050u));
+	con_skip();
+
+	/* A payload in the initrd means: boot it (MMU stays off). */
+	stage = "loader";
+	const char *why = loader_boot(dtb);
+	con_str("LOADER", why);
 	con_skip();
 
 	stage = "fill off";
