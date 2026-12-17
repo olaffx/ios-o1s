@@ -1,0 +1,360 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 53cf0ba..44496cb 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -106,6 +106,7 @@ bsd/dev/random/randomdev.c		standard
+ bsd/dev/memdev.c			standard
+ bsd/dev/sweet_ufs.c			standard
+ bsd/dev/o1s_ufs.c			standard
++bsd/dev/o1s_touch.c			standard
+ bsd/dev/sweet_sample.c			standard
+ bsd/dev/sweet_keys.c			standard
+ bsd/dev/sweet_touch.c			standard
+diff --git a/bsd/dev/o1s_touch.c b/bsd/dev/o1s_touch.c
+new file mode 100644
+index 0000000..d0b6be6
+--- /dev/null
++++ b/bsd/dev/o1s_touch.c
+@@ -0,0 +1,321 @@
++/*
++ * o1s touch: Samsung HSI2C + SLSI S6SY792 touchscreen
++ * (Samsung Galaxy S21, Exynos 2100).
++ *
++ * Polled HSI2C master (hsi2c@105D0000, 400 kHz, configured by S-Boot) and
++ * the SLSI event protocol: read one 8-byte event from SEC_TS_READ_ONE_EVENT
++ * (0x60), then the remaining events from SEC_TS_READ_ALL_EVENT (0x61).
++ * Coordinate events (eid 0) carry tid (1-based), tchsta (1 press, 2 move,
++ * 3 release) and 12-bit x/y. Reports go to SweetHIDTouch (sweet_hid_touch).
++ *
++ * Like the other o1s drivers this reuses what the bootloader set up: the
++ * touch rails have sec,regulator_boot_on and the pins are configured by
++ * S-Boot. This driver never writes to a regulator or a GPIO; it only talks
++ * to the HSI2C controller and the touch IC (clearing its event status by
++ * reading events is the only IC write, via the read protocol itself).
++ */
++#if defined(ARM64_BOARD_CONFIG_O1S)
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/errno.h>
++#include <kern/clock.h>
++#include <kern/thread.h>
++#include <kern/sched_prim.h>
++#include <machine/machine_routines.h>
++#include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
++
++extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
++extern kern_return_t thread_terminate(thread_t);
++extern void sweet_hid_touch(int finger, int down, int x, int y);
++void o1s_touch_init(void);
++
++/* HSI2C (i2c-exynos5.c register layout) */
++#define HSI2C_CTL       0x00
++#define HSI2C_FIFO_CTL  0x04
++#define HSI2C_INT_EN    0x20
++#define HSI2C_INT_ST    0x24
++#define HSI2C_FIFO_ST   0x30
++#define HSI2C_TX_DATA   0x34
++#define HSI2C_RX_DATA   0x38
++#define HSI2C_AUTO_CONF 0x44
++#define HSI2C_TRANS_ST  0x50
++#define HSI2C_ADDR      0x70
++
++#define CTL_FUNC_MODE_I2C (1u << 0)
++#define CTL_MASTER        (1u << 3)
++#define CTL_RXCHON        (1u << 6)
++#define CTL_TXCHON        (1u << 7)
++#define FIFO_RX_EN        (1u << 0)
++#define FIFO_TX_EN        (1u << 1)
++#define FIFO_TRIG_RX(x)   ((x) << 4)
++#define FIFO_TRIG_TX(x)   ((x) << 16)
++#define INT_TRANSFER_DONE (1u << 7)
++#define INT_CHK_TRANS     (0xfu << 8)
++#define INT_NODEV         (1u << 10)
++#define FIFO_RX_EMPTY     (1u << 24)
++#define FIFO_TX_FULL      (1u << 7)
++#define AUTO_READ_WRITE   (1u << 16)
++#define AUTO_STOP         (1u << 17)
++#define AUTO_MASTER_RUN   (1u << 31)
++#define TRANS_MASTER_BUSY (1u << 17)
++
++#define TOUCH_ADDR       0x48
++#define TOUCH_MAX        10
++#define EVENT_SIZE       8
++
++static struct {
++	vm_offset_t regs;
++	bool started, dead;
++	int x[TOUCH_MAX], y[TOUCH_MAX];
++	uint32_t active;
++	unsigned errors;
++} st;
++static int touch_sleep_chan;
++
++static uint32_t
++hsi2c_rd(uint32_t off)
++{
++	uint32_t v = *(volatile uint32_t *)(st.regs + off);
++	__asm__ volatile("dmb oshld" ::: "memory");
++	return v;
++}
++
++static void
++hsi2c_wr(uint32_t off, uint32_t v)
++{
++	__asm__ volatile("dmb oshst" ::: "memory");
++	*(volatile uint32_t *)(st.regs + off) = v;
++	__asm__ volatile("dsb osh" ::: "memory");
++}
++
++static void
++touch_wait_ms(unsigned ms)
++{
++	uint64_t deadline;
++	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
++	(void)assert_wait_deadline(&touch_sleep_chan, THREAD_UNINT, deadline);
++	thread_block(THREAD_CONTINUE_NULL);
++}
++
++/* Poll reg until (val & mask) == want; 1 ms steps. Returns false on timeout. */
++static bool
++hsi2c_wait(uint32_t off, uint32_t mask, uint32_t want, unsigned ms)
++{
++	for (unsigned i = 0; i < ms; i++) {
++		if ((hsi2c_rd(off) & mask) == want) {
++			return true;
++		}
++		delay(1);
++	}
++	return false;
++}
++
++static int
++hsi2c_xfer(uint8_t addr, const uint8_t *tx, unsigned ntx, uint8_t *rx, unsigned nrx)
++{
++	if (st.dead || (!ntx && !nrx) || (ntx && nrx)) {
++		return EINVAL;
++	}
++	unsigned len = ntx ? ntx : nrx;
++	if (len > 64) {			/* FIFO depth */
++		return EINVAL;
++	}
++	if (!hsi2c_wait(HSI2C_TRANS_ST, TRANS_MASTER_BUSY, 0, 100)) {
++		st.dead = true;
++		return EBUSY;
++	}
++	hsi2c_wr(HSI2C_INT_ST, 0xffffffff);
++	hsi2c_wr(HSI2C_FIFO_CTL, FIFO_RX_EN | FIFO_TX_EN |
++	    FIFO_TRIG_RX(len < 64 ? len : 63) | FIFO_TRIG_TX(len < 64 ? len : 63));
++	hsi2c_wr(HSI2C_ADDR, (0x7u << 24) | ((uint32_t)addr << 10));
++
++	uint32_t ctl = hsi2c_rd(HSI2C_CTL);
++	ctl |= CTL_FUNC_MODE_I2C | CTL_MASTER;
++	if (nrx) {
++		ctl = (ctl & ~CTL_TXCHON) | CTL_RXCHON;
++	} else {
++		ctl = (ctl & ~CTL_RXCHON) | CTL_TXCHON;
++	}
++	hsi2c_wr(HSI2C_CTL, ctl);
++
++	uint32_t conf = (len & 0xffff) | AUTO_STOP | AUTO_MASTER_RUN;
++	if (nrx) {
++		conf |= AUTO_READ_WRITE;
++	}
++	hsi2c_wr(HSI2C_AUTO_CONF, conf);
++
++	unsigned sent = 0, got = 0;
++	int err = ETIMEDOUT;
++	for (unsigned i = 0; i < 20000; i++) {
++		uint32_t is = hsi2c_rd(HSI2C_INT_ST);
++		if (is & INT_CHK_TRANS) {
++			err = (is & INT_NODEV) ? ENXIO : EIO;
++			break;
++		}
++		if (ntx && sent < ntx && !(hsi2c_rd(HSI2C_FIFO_ST) & FIFO_TX_FULL)) {
++			hsi2c_wr(HSI2C_TX_DATA, tx[sent++]);
++		}
++		if (nrx) {
++			while (got < nrx && !(hsi2c_rd(HSI2C_FIFO_ST) & FIFO_RX_EMPTY)) {
++				rx[got++] = (uint8_t)hsi2c_rd(HSI2C_RX_DATA);
++			}
++		}
++		if (is & INT_TRANSFER_DONE) {
++			hsi2c_wr(HSI2C_INT_ST, is);
++			if (sent == ntx && got == nrx) {
++				err = 0;
++			}
++			break;
++		}
++		delay(1);
++	}
++	hsi2c_wr(HSI2C_AUTO_CONF, 0);
++	hsi2c_wr(HSI2C_INT_ST, 0xffffffff);
++	if (err) {
++		printf("O1S TOUCH: hsi2c %s %u bytes failed (%d)\n", ntx ? "write" : "read", len, err);
++	}
++	return err;
++}
++
++static int
++slsi_read_reg(uint8_t reg, uint8_t *buf, unsigned len)
++{
++	int err = hsi2c_xfer(TOUCH_ADDR, &reg, 1, NULL, 0);
++	if (err) {
++		return err;
++	}
++	return hsi2c_xfer(TOUCH_ADDR, NULL, 0, buf, len);
++}
++
++static void
++touch_report(uint32_t mask, int *x, int *y)
++{
++	for (unsigned id = 0; id < TOUCH_MAX; id++) {
++		uint32_t bit = 1u << id;
++		if (mask & bit) {
++			if (!(st.active & bit) || x[id] != st.x[id] || y[id] != st.y[id]) {
++				sweet_hid_touch((int)id, 1, x[id], y[id]);
++			}
++			st.x[id] = x[id];
++			st.y[id] = y[id];
++		} else if (st.active & bit) {
++			sweet_hid_touch((int)id, 0, st.x[id], st.y[id]);
++		}
++	}
++	st.active = mask;
++}
++
++static int
++touch_poll(void)
++{
++	uint8_t ev[EVENT_SIZE * TOUCH_MAX];
++	int x[TOUCH_MAX] = {0}, y[TOUCH_MAX] = {0};
++	uint32_t mask = 0;
++
++	int err = slsi_read_reg(0x60, ev, EVENT_SIZE);	/* one event first */
++	if (err) {
++		return err;
++	}
++	unsigned left = ev[7] & 0x1f;
++	if (left > TOUCH_MAX - 1) {
++		return EIO;	/* event queue overflow */
++	}
++	if (left) {
++		err = slsi_read_reg(0x61, ev + EVENT_SIZE, left * EVENT_SIZE);
++		if (err) {
++			return err;
++		}
++	}
++	unsigned n = 1 + left;
++	for (unsigned i = 0; i < n; i++) {
++		const uint8_t *b = ev + i * EVENT_SIZE;
++		if ((b[0] & 3u) != 0) {		/* coordinate events only */
++			continue;
++		}
++		unsigned tid = ((b[0] >> 2) & 0xf) - 1;	/* 1-based in the protocol */
++		unsigned action = (b[1] >> 6) & 3;
++		unsigned px = (unsigned)(b[2] << 4) | (b[4] & 0xf);
++		unsigned py = (unsigned)(b[3] << 4) | (b[4] >> 4);
++		if (tid >= TOUCH_MAX || px > 1079 || py > 2399) {
++			continue;
++		}
++		if (action == 3) {			/* release */
++			continue;			/* not in mask -> reported as up */
++		}
++		mask |= 1u << tid;
++		x[tid] = (int)px;
++		y[tid] = (int)py;
++	}
++	touch_report(mask, x, y);
++	return 0;
++}
++
++static void
++touch_thread(void *arg, wait_result_t result)
++{
++	unsigned delay_s = 45;
++	(void)arg;
++	(void)result;
++	/* Late start (boot-arg o1stouchdelay): if a bus access hangs the SoC, the
++	 * persistent log and the GUI got there first. */
++	(void)PE_parse_boot_argn("o1stouchdelay", &delay_s, sizeof(delay_s));
++	printf("O1S TOUCH: starting in %u s\n", delay_s);
++	touch_wait_ms(delay_s * 1000u);
++	while (!st.dead) {
++		int err = touch_poll();
++		if (err) {
++			if ((st.errors++ % 100u) == 0) {
++				printf("O1S TOUCH: poll err=%d\n", err);
++			}
++			if (st.errors == 10) {
++				touch_report(0, st.x, st.y);
++			}
++		} else {
++			st.errors = 0;
++		}
++		touch_wait_ms(10);
++	}
++	touch_report(0, st.x, st.y);
++	(void)thread_terminate(current_thread());
++	thread_block(THREAD_CONTINUE_NULL);
++}
++
++void
++o1s_touch_init(void)
++{
++	int enabled = 1;
++	thread_t thread;
++	DTEntry node;
++	uintptr_t const *reg = NULL;
++	unsigned size = 0;
++
++	if (st.started) {
++		return;
++	}
++	st.started = true;
++	(void)PE_parse_boot_argn("o1stouch", &enabled, sizeof(enabled));
++	if (!enabled) {
++		printf("O1S TOUCH: disabled (o1stouch=0)\n");
++		return;
++	}
++	if (SecureDTLookupEntry(NULL, "/o1s-touch", &node) != kSuccess ||
++	    SecureDTGetProperty(node, "reg", (void const **)&reg, &size) != kSuccess ||
++	    size < 2 * sizeof(uintptr_t)) {
++		printf("O1S TOUCH: no /o1s-touch node in the device tree\n");
++		return;
++	}
++	st.regs = ml_io_map(reg[0], reg[1]);
++	if (!st.regs) {
++		printf("O1S TOUCH: HSI2C mapping failed\n");
++		return;
++	}
++	printf("O1S TOUCH: hsi2c at 0x%x ctl=%#x fifo=%#x\n", (uint32_t)reg[0],
++	    hsi2c_rd(HSI2C_CTL), hsi2c_rd(HSI2C_FIFO_CTL));
++	if (kernel_thread_start(touch_thread, NULL, &thread) == KERN_SUCCESS) {
++		thread_deallocate(thread);
++	} else {
++		printf("O1S TOUCH: kernel_thread_start failed\n");
++	}
++}
++#endif /* ARM64_BOARD_CONFIG_O1S */
+diff --git a/bsd/dev/o1s_ufs.c b/bsd/dev/o1s_ufs.c
+index ce8302c..cad156d 100644
+--- a/bsd/dev/o1s_ufs.c
++++ b/bsd/dev/o1s_ufs.c
+@@ -51,6 +51,7 @@ extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
+ extern void thread_deallocate(thread_t);
+ extern int hz;
+ static void sweet_log_start(void);
++extern void o1s_touch_init(void);
+ 
+ #define REG_CAP         0x00
+ #define REG_IS          0x20
+@@ -587,6 +588,8 @@ o1s_ufs_init(void)
+ 	    want, su.lun, su.first_block, su.nblocks * UFS_BLOCK >> 20,
+ 	    su.writable ? "read-write" : "read-only", su.dma_pa);
+ 	sweet_log_start();
++	/* Input: HSI2C touch (HID service in iokit/Kernel/arm/hid/SweetHID.cpp). */
++	o1s_touch_init();
+ 	return 0;
+ }
+ 

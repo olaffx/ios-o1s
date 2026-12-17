@@ -25,6 +25,7 @@ GICD, GICD_SIZE = 0x10200000, 0x10000
 GICR, GICR_SIZE = 0x10240000, 0x200000
 FB, FB_SIZE = 0xFA000000, 0x1000000
 UFS, UFS_SIZE = 0x13100000, 0x3000
+HSI2C, HSI2C_SIZE = 0x105D0000, 0x1000  # touch bus (SLSI S6SY792 at 0x48)
 TIMEBASE = 26000000
 VTIMER_INTID = 27
 # QEMU virt (-M virt,gic-version=3), for offline smoke tests of the kernel:
@@ -309,6 +310,9 @@ def build(seed=None, fdt=None, highmem=False, qemu=False):
     ufs = node('o1s-ufs', [
         ph(), ('compatible', cstr('samsung,exynos-ufs')), ('reg', u64(UFS, UFS_SIZE)),
     ])
+    touch = node('o1s-touch', [
+        ph(), ('compatible', cstr('samsung,slsi-ts')), ('reg', u64(HSI2C, HSI2C_SIZE)),
+    ])
     defaults = node('defaults', [ph(), ('no-effaceable-storage', u32(1))])
     buttons = node('buttons', [
         ph(),
@@ -331,7 +335,7 @@ def build(seed=None, fdt=None, highmem=False, qemu=False):
         ('manufacturer', cstr('Apple Inc.')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + [ufs])
+    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product + [ufs, touch])
 
 
 if __name__ == '__main__':

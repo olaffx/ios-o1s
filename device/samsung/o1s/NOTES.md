@@ -151,3 +151,6 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   services: pthread, AMFI, net trace, diagnostics, VM) to O1S. The Qualcomm
   and PMIC drivers stay SWEET-only on purpose.
 - Next: rebuild and re-run the QEMU smoke test.
+- 9008: HSI2C + SLSI S6SY792 touch driver (`bsd/dev/o1s_touch.c`, polled
+  HSI2C at 0x105D0000, event protocol from Samsung's sec_ts driver, reports
+  through SweetHIDTouch). ADT node /o1s-touch. Not compiled yet.
