@@ -232,3 +232,16 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   shim/out/o1s-userspace-boot.img (stock BOOT header + marker shim + XNU
   a901f5ae + o1s ADT + sweet-init mockfs ramdisk, rd=md0, cpus=8),
   SHA256 42510f82...3673.
+
+## 2026-12-17: real iOS root pipeline started
+
+- Downloaded the exact target IPSW: iPhone X 16.7.16 20H392
+  (updates.cdn-apple.com ... iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw,
+  from api.ipsw.me). Host has apfs-fuse, hfsprogs, img2simg, lzfse.
+- tools/im4p-extract.py: IM4P payload + LZFSE decode (for the D22AP
+  DeviceTree.im4p -> /product ADT node).
+- tools/flash-userdata.sh: streams the root image into userdata over adb
+  (never has to fit on the phone; erases Android data, --yes required).
+- Boot image for the iOS root will use the full iOS boot-args
+  (rd=ufsroot0 ufsrw=1 rootrw=1 ignition_level=1 launchd_unsecure_cache=1
+  unentitled_ios_sim_launch=1 wdt=-1 wdt_test=no_user_checkin ...).
