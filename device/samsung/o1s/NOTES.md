@@ -191,3 +191,14 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   the last record.
 - New diagnostic image (marker shim + empty ramdisk, packed into the stock
   BOOT header): shim/out/o1s-diag-boot.img SHA256 a808874e...8260.
+
+## 2026-12-17: MILESTONE - o1s kernel boots to userspace in QEMU
+
+- Kernel a901f5ae... (9009, after the IOMedia assert fix), mockfs ramdisk
+  (sweet-init), 200 s QEMU virt run: **"*** SWEET userspace: init running
+  as PID 1 ***"** with the 5 s heartbeat, no panic.
+- This validates the whole O1S platform path offline: machine config,
+  GICv3 Group-1, 26 MHz timer/INTID 27 override, CPU/SMP setup, BearSSL
+  crypto, HFS/mockfs, BSD init and exec of a user binary.
+- Next walls: HFS+ root over the Exynos UFS (driver written), DECON
+  display, touch on hardware.
