@@ -160,3 +160,21 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   the SWEET board macro (a negated guard the 9007 sweep could not match).
   Patch 9009 extends it to O1S. QEMU is doing its job as the offline
   bring-up harness.
+
+## 2026-12-17: Exynos UFS quirks from the Galaxy S7 Exynos port
+
+- Reference: jonte1809/ios-a5xelte (hero2lte branch, Galaxy S7 Edge Exynos
+  8890) - an Exynos iOS port that mounts root and execs launchd. Cloned to
+  ~/Dokumenty/darwino1s/ios-a5xelte (not in git).
+- Its Exynos UFS patch (0204-herolte-exynos-ufs) documents two Samsung UFS
+  host quirks (from ufs-exynos.c/ufshcd.c): UTRD response-UPIU and PRDT
+  offsets/lengths are in BYTES (UFSHCI_QUIRK_BROKEN_DWORD_UTRD), and PRDT
+  entries are limited to PRDT_SET_SIZE(12) = 4 KiB.
+- Patch 9010 applies both (plus setting the Exynos UTRL nexus type for the
+  SCSI slot 0 before ringing the doorbell, and a VS-register probe print)
+  to bsd/dev/o1s_ufs.c.
+- Its flashing approach is also adopted: pack into a copy of the stock BOOT
+  image instead of synthesizing one. tools/pack-boot.py parses/packs the
+  o1s Android v3 boot header (stock BOOT backup required).
+  Diagnostic image built: shim/out/o1s-diag-boot.img
+  (marker shim + empty ramdisk, SHA256 6a91e07d...e8d1).

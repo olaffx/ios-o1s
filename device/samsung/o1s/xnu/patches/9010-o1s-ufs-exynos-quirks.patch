@@ -1,0 +1,61 @@
+diff --git a/bsd/dev/o1s_ufs.c b/bsd/dev/o1s_ufs.c
+index cad156d..c2e0883 100644
+--- a/bsd/dev/o1s_ufs.c
++++ b/bsd/dev/o1s_ufs.c
+@@ -67,10 +67,21 @@ extern void o1s_touch_init(void);
+ #define HCS_DP          (1u << 0)
+ #define HCS_UTRLRDY     (1u << 1)
+ #define CAP_64AS        (1u << 24)              /* 64-bit DMA addressing */
++/*
++ * Exynos vendor HCI registers, 0x100 above the standard block, and its
++ * quirks (Samsung ufs-exynos.c / ufshcd.c, same as the Galaxy S7 Exynos port
++ * ios-a5xelte documents):
++ *  - UTRD response UPIU and PRDT offsets/lengths are in BYTES, not DWORDs
++ *    (UFSHCI_QUIRK_BROKEN_DWORD_UTRD);
++ *  - PRDT entries carry a 12-bit byte count (PRDT_SET_SIZE(12) = 4 KiB).
++ */
++#define VS_TXPRDT_ENTRY_SIZE    0x100
++#define VS_RXPRDT_ENTRY_SIZE    0x104
++#define VS_UTRL_NEXUS_TYPE      0x140
+ 
+ #define UFS_BLOCK       4096u                   /* the device's logical sector */
+ #define BOUNCE_SIZE     (1u << 20)
+-#define PRDT_CHUNK      (256u << 10)            /* PRDT byte count field: 18 bits */
++#define PRDT_CHUNK      4096u                  /* Exynos PRDT_SET_SIZE(12) */
+ #define PRDT_MAX        (BOUNCE_SIZE / PRDT_CHUNK)
+ #define CMD_TIMEOUT_NS  (5ull * NSEC_PER_SEC)
+ 
+@@ -157,7 +168,8 @@ ufs_scsi(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
+ 	utrd->dw2 = 0x0f;                       /* OCS invalid until updated */
+ 	utrd->ucdba = (uint32_t)ucd_pa;
+ 	utrd->ucdbau = (uint32_t)(ucd_pa >> 32);
+-	utrd->resp = (512u / 4) << 16 | (512u / 4);
++	/* Exynos: offsets and lengths in bytes (see the quirk note above). */
++	utrd->resp = 512u << 16 | 512u;
+ 	if (len) {
+ 		uint32_t n = 0;
+ 		for (uint32_t done = 0; done < len; done += PRDT_CHUNK, n++) {
+@@ -166,10 +178,12 @@ ufs_scsi(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
+ 			ucd->prdt[n].addr_hi = (uint32_t)((bounce_pa + done) >> 32);
+ 			ucd->prdt[n].dbc = chunk - 1;
+ 		}
+-		utrd->prdt = (1024u / 4) << 16 | n;
++		utrd->prdt = 1024u << 16 | (n * (uint32_t)sizeof(ucd->prdt[0]));
+ 	}
+ 	__builtin_arm_dsb(0xf);
+ 
++	/* Slot 0 carries a SCSI command (Exynos nexus type). */
++	ufs_wr(VS_UTRL_NEXUS_TYPE, ufs_rd(VS_UTRL_NEXUS_TYPE) | 1u);
+ 	ufs_wr(REG_UTRLDBR, 1);
+ 	uint64_t deadline;
+ 	nanoseconds_to_absolutetime(CMD_TIMEOUT_NS, &deadline);
+@@ -584,6 +598,9 @@ o1s_ufs_init(void)
+ 	/* Only now, with the partition bounds known, can writes be allowed. */
+ 	su.writable = (rw != 0);
+ 	su.ready = true;
++	printf("O1S UFS: txprdt 0x%x rxprdt 0x%x nexus 0x%x\n",
++	    ufs_rd(VS_TXPRDT_ENTRY_SIZE), ufs_rd(VS_RXPRDT_ENTRY_SIZE),
++	    ufs_rd(VS_UTRL_NEXUS_TYPE));
+ 	printf("O1S UFS: \"%s\" on LUN %u: first block 0x%llx, %llu MiB, %s, DMA at 0x%llx\n",
+ 	    want, su.lun, su.first_block, su.nblocks * UFS_BLOCK >> 20,
+ 	    su.writable ? "read-write" : "read-only", su.dma_pa);
