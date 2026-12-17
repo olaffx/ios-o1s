@@ -129,3 +129,8 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   sweet_vtimer_intid declaration for O1S (sleh.c).
 - Every patch of the o1s series is validated with git apply --check on the
   full upstream baseline before pushing.
+- Run 50083047008: ALL sources compile (HFS with the compat view, AES,
+  o1s_ufs.c, HID); only the final link failed on _sweet_sample_task:
+  osfmk/kern/exception.c's diagnostics block is guarded by
+  ARM64_BOARD_CONFIG_SWEET while bsd/dev/sweet_sample.c compiles with the
+  family macro SWEET. Patch 9006 extends the guard to O1S.
