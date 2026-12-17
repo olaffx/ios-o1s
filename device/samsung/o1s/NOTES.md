@@ -245,3 +245,14 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
 - Boot image for the iOS root will use the full iOS boot-args
   (rd=ufsroot0 ufsrw=1 rootrw=1 ignition_level=1 launchd_unsecure_cache=1
   unentitled_ios_sim_launch=1 wdt=-1 wdt_test=no_user_checkin ...).
+- IPSW extracted: OS 087-86698-044.dmg, SystemOS 087-86593-047.dmg,
+  AppOS 087-86715-047.dmg + DeviceTree.d22ap.im4p.
+- im4p-extract.py: the IPSW's DeviceTree.d22ap.im4p is DER-wrapped, not a
+  bare IM4P; the payload is found by its LZFSE magic. Extracted d22ap.adt
+  (186084 bytes) and mkadt-o1s.py now emits the real /product node
+  (62 properties; the ADT grew 10332 -> 13016 bytes).
+- mkiosroot.sh needs /usr/sbin:/sbin in PATH (mkfs.hfsplus lives there).
+- iOS BOOT image built: shim/out/o1s-ios-boot.img (stock BOOT header +
+  marker shim + XNU a901f5ae + o1s ADT + iOS boot-args rd=ufsroot0 ufsrw=1
+  rootrw=1 ignition_level=1 launchd_unsecure_cache=1 ...), SHA256
+  c23130ab...8f17.

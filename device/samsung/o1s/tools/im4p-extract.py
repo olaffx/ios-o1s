@@ -15,10 +15,18 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     blob = open(sys.argv[1], 'rb').read()
-    if blob[:4] != b'IM4P':
-        sys.exit('not an IM4P file')
-    hlen = struct.unpack('>I', blob[4:8])[0]
-    payload = blob[8 + hlen:]
+    if blob[:4] == b'IM4P':
+        hlen = struct.unpack('>I', blob[4:8])[0]
+        payload = blob[8 + hlen:]
+    else:
+        # Some IPSWs wrap the im4p in ASN.1/DER; find the payload by its magic.
+        for magic in (b'bvx2', b'bvx-', b'bvxn', b'\xd0\x0d\xfe\xed'):
+            i = blob.find(magic)
+            if i >= 0:
+                payload = blob[i:]
+                break
+        else:
+            sys.exit('not an IM4P file (no known payload magic)')
     if payload[:4] in (b'bvx2', b'bvx-', b'bvxn'):
         with tempfile.NamedTemporaryFile(delete=False) as t:
             t.write(payload)

@@ -49,7 +49,7 @@ BOOT_MANIFEST_HASH = hashlib.sha384(b'sweet boot manifest').digest()
 #   tools/remotezip.py IPSW_URL DeviceTree.d22ap.im4p research/ipsw-x/dt
 #   ipsw img4 im4p extract .../DeviceTree.d22ap.im4p -o research/ipsw-x/d22ap.adt
 D22AP_ADT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        '../../../research/ipsw-x/d22ap.adt')
+                        '../../../../research/ipsw-x/d22ap.adt')
 
 # CPU topology: 3 clusters (4xA55, 3xA78, 1xX1), MPIDR Aff1:Aff0.
 CPUS = [(0x000, 0), (0x100, 0), (0x200, 0), (0x300, 0),
