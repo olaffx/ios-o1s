@@ -134,3 +134,20 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   osfmk/kern/exception.c's diagnostics block is guarded by
   ARM64_BOARD_CONFIG_SWEET while bsd/dev/sweet_sample.c compiles with the
   family macro SWEET. Patch 9006 extends the guard to O1S.
+
+## 2026-12-17: first o1s kernel built + QEMU smoke test
+
+- CI run 50087909284 SUCCESS: artifact `kernel.development.o1s`
+  (17,124,904 bytes, SHA256 d0d365608cdf2eacf35332780d7164620e431206ff87e138489dec2a8f0e8d72)
+  in `xnu/out-o1s/`. First XNU build for the O1S machine config.
+- QEMU virt smoke test (tools/qemu-sweet.py, o1s QEMU ADT from
+  mkadt-o1s.py --qemu): the kernel boots, the fbcon console decodes with 0
+  unknown glyphs, then panics: Kernel data abort at pc sha1_init
+  <- IOPlatformExpertDevice::generatePlatformUUID(). Cause: the BearSSL
+  replacements in libkern/crypto (SHA-1, SHA-2, MD5, AES) are guarded by the
+  board macro ARM64_BOARD_CONFIG_SWEET, which O1S does not define, so O1S
+  linked Apple's corecrypto paths with a NULL g_crypto_funcs.
+- Patch 9007 extends that guard (and 42 more like it in generic kernel
+  services: pthread, AMFI, net trace, diagnostics, VM) to O1S. The Qualcomm
+  and PMIC drivers stay SWEET-only on purpose.
+- Next: rebuild and re-run the QEMU smoke test.

@@ -27,6 +27,8 @@ FB, FB_SIZE = 0xFA000000, 0x1000000
 UFS, UFS_SIZE = 0x13100000, 0x3000
 TIMEBASE = 26000000
 VTIMER_INTID = 27
+# QEMU virt (-M virt,gic-version=3), for offline smoke tests of the kernel:
+QEMU_GICD, QEMU_GICR, QEMU_TIMEBASE = 0x08000000, 0x080a0000, 62500000
 FB_W, FB_H = 1080, 2400
 PANIC_LOG_SIZE = 0x100000
 SWEET_ECID = 0x5357454554000001  # 'SWEET' + 1, synthetic (same as sweet)
@@ -216,7 +218,10 @@ def d22ap_product(path=D22AP_ADT):
     raise SystemExit(f'{path}: no /product node')
 
 
-def build(seed=None, fdt=None, highmem=False):
+def build(seed=None, fdt=None, highmem=False, qemu=False):
+    gicd, gicr, timebase = (QEMU_GICD, QEMU_GICR, QEMU_TIMEBASE) if qemu else (GICD, GICR, TIMEBASE)
+    soc_base = 0x01000000 if qemu else SOC_BASE
+    fb = 0x9C000000 if qemu else FB  # qemu-sweet.py reads its screen there
     if fdt:
         dram_base, dram_size = choose_dram(fdt_free_ranges(fdt))
     else:
@@ -249,7 +254,7 @@ def build(seed=None, fdt=None, highmem=False):
         node('asmb', [ph(), ('lp-sip0', u64(0x6f)), ('lp-sip1', u32(1))])])
 
     cpu_nodes = []
-    for mpidr, cluster in CPUS:
+    for mpidr, cluster in (CPUS[:1] if qemu else CPUS):
         cpu = mpidr >> 8
         cpu_nodes.append(node(f'cpu{cpu}', [
             ph(),
@@ -264,12 +269,12 @@ def build(seed=None, fdt=None, highmem=False):
             ('l2-cache-id', u32(cluster)),
             ('l3-cache-id', u32(0)),
             ('state', cstr('running' if cpu == 0 else 'stopped')),
-            ('timebase-frequency', u32(TIMEBASE)),
+            ('timebase-frequency', u32(timebase)),
             ('clock-frequency', u32(2200000000 if cluster == 2 else 2100000000 if cluster == 1 else 1704000000)),
             ('bus-frequency', u32(200000000)),
             ('memory-frequency', u32(3200000000)),
-            ('peripheral-frequency', u32(TIMEBASE)),
-            ('fixed-frequency', u32(TIMEBASE)),
+            ('peripheral-frequency', u32(timebase)),
+            ('fixed-frequency', u32(timebase)),
         ]))
     cpus = node('cpus', [ph(), ('#address-cells', u32(1)), ('#size-cells', u32(0))], cpu_nodes)
 
@@ -277,8 +282,8 @@ def build(seed=None, fdt=None, highmem=False):
         ph(),
         ('compatible', cstr('arm,gic-v3')),
         ('interrupt-controller', b''),
-        ('virtual-timer-intid', u32(VTIMER_INTID)),
-        ('reg', u64(GICD - SOC_BASE, GICD_SIZE, GICR - SOC_BASE, GICR_SIZE)),
+        ('virtual-timer-intid', u32(VTIMER_INTID if not qemu else 27)),
+        ('reg', u64(gicd - soc_base, GICD_SIZE, gicr - soc_base, GICR_SIZE)),
     ])
     arm_io = node('arm-io', [
         ph(),
@@ -286,7 +291,7 @@ def build(seed=None, fdt=None, highmem=False):
         ('compatible', cstr('sweet-io') + cstr('arm-io')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-        ('ranges', u64(0, SOC_BASE, 0x100000000 - SOC_BASE)),
+        ('ranges', u64(0, soc_base, 0x100000000 - soc_base)),
     ], [gic,
         node('wdt', [ph(), ('no-pmu', u32(1))]),
         node('disp0', [
@@ -298,7 +303,7 @@ def build(seed=None, fdt=None, highmem=False):
         ])])
 
     fbcon = node('sweet-fbcon', [
-        ph(), ('reg', u64(FB, FB_SIZE)), ('width', u32(FB_W)),
+        ph(), ('reg', u64(fb, FB_SIZE)), ('width', u32(FB_W)),
         ('height', u32(FB_H)), ('stride', u32(FB_W * 4)),
     ])
     ufs = node('o1s-ufs', [
@@ -332,7 +337,7 @@ def build(seed=None, fdt=None, highmem=False):
 if __name__ == '__main__':
     args = sys.argv[1:]
     fdt = args[args.index('--fdt') + 1] if '--fdt' in args else None
-    root = build(fdt=fdt, highmem='--highmem' in args)
+    root = build(fdt=fdt, highmem='--highmem' in args, qemu='--qemu' in args)
     blob = adt.serialize(root)
     out = [a for a in args if not a.startswith('--') and a != fdt][0]
     open(out, 'wb').write(blob)
