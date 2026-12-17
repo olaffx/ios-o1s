@@ -109,3 +109,23 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
 - Next driver: ACPM (PMIC/regulators/keys) or HSI2C + SLSI touch, then DECON.
 
 
+
+## 2026-12-17: first o1s kernel CI (repo olaffx/ios-o1s)
+
+- Runner: macos-15-intel is the only Intel macOS runner available (the
+  macos-14 label resolves to an unsupported arm64 config; macos-13/macos-14-intel
+  have no runner). It has Xcode 16/26 only; the project was developed on Xcode 15.
+- Deps: jq/cmake/ninja preinstalled, only gum had to be installed.
+- Failure 1: makedefs/MakeInc.def hunk inverted the arm64e guard
+  (ifneq on filter) -> -arch arm64e -> pmap.c 'disable_jop' error. Fixed to
+  ifeq (also in 9001).
+- Failure 2: staging scripts exited for O1S (MACHINE_CONFIG == SWEET).
+  Extended to O1S.
+- Failure 3: bsd/conf and libkern/conf Makefile.template wrap the HFS and
+  BearSSL integration in ifeq(CURRENT_MACHINE_CONFIG,SWEET): O1S compiled
+  HFS without the compat header/include paths and would have built the AES
+  sources without -mgeneral-regs-only. Patch 9005 extends both to O1S and
+  forces CONFIG_PROTECT 0 (no AppleKeyStore is built), plus the protos.h
+  sweet_vtimer_intid declaration for O1S (sleh.c).
+- Every patch of the o1s series is validated with git apply --check on the
+  full upstream baseline before pushing.
