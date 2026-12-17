@@ -222,6 +222,11 @@ static void list_partitions(uint32_t entry_lba, uint32_t nent)
  */
 uint32_t ufs_mark(uint32_t code)
 {
+	return ufs_mark4(code, 0, 0, 0, 0);
+}
+
+uint32_t ufs_mark4(uint32_t code, uint32_t v0, uint32_t v1, uint32_t v2, uint32_t v3)
+{
 	static uint32_t seq;
 	if (!boot_blocks || boot_first + boot_blocks <= boot_first + 8)
 		return 1;
@@ -236,6 +241,10 @@ uint32_t ufs_mark(uint32_t code)
 	m[2] = ++seq;
 	m[3] = (uint32_t)t;
 	m[4] = (uint32_t)(t >> 32);
+	m[5] = v0;
+	m[6] = v1;
+	m[7] = v2;
+	m[8] = v3;
 	return write_blocks(lba, 1, m);
 }
 

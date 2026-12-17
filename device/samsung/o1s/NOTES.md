@@ -178,3 +178,16 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   o1s Android v3 boot header (stock BOOT backup required).
   Diagnostic image built: shim/out/o1s-diag-boot.img
   (marker shim + empty ramdisk, SHA256 6a91e07d...e8d1).
+
+## 2026-12-17: shim markers with probe values, DECON liveness
+
+- ufs_mark4(code, v0..v3): the BOOT-partition marker block now carries four
+  u32 values after the header ("O1SM" code seq cntpct v0 v1 v2 v3), so a
+  probe result survives a reboot even with no display.
+- DECON probe in the shim: reads FRAME_COUNT (0x19F00004) twice 20 ms apart
+  plus VIDCON0/VIDCON2 and marks code 0x31 with {fc0, fc1, vidcon0,
+  vidcon2}. If fc advances, DECON still scans out the bootloader
+  framebuffer and fb text should be visible; if it hangs, marker 0x30 is
+  the last record.
+- New diagnostic image (marker shim + empty ramdisk, packed into the stock
+  BOOT header): shim/out/o1s-diag-boot.img SHA256 a808874e...8260.

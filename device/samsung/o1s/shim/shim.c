@@ -115,6 +115,13 @@ static void mark(uint32_t code)
 	con_hex2("MARK", "code=", code, "rc=", rc);
 }
 
+/* Same marker with four u32 probe results (read back from TWRP). */
+static void mark4(uint32_t code, uint32_t v0, uint32_t v1, uint32_t v2, uint32_t v3)
+{
+	uint32_t rc = ufs_mark4(code, v0, v1, v2, v3);
+	con_hex2("MARK", "code=", code, "rc=", rc);
+}
+
 /* ---- exceptions ---- */
 
 static void irq_handler(void)
@@ -421,6 +428,16 @@ void shim_main(uint64_t dtb)
 	stage = "ufs";
 	test_ufs();
 	mark(0x30);	/* UFS probe done (also records the BOOT partition) */
+	/*
+	 * Is DECON still scanning out the bootloader's framebuffer? FRAME_COUNT
+	 * at 0x19F00004 advances if it is. Reading a gated block could hang, so
+	 * the marker before this line is the last thing written if it does.
+	 */
+	stage = "decon probe";
+	uint32_t fc0 = rd32(0x19F00004u);
+	delay_ms(20);
+	uint32_t fc1 = rd32(0x19F00004u);
+	mark4(0x31, fc0, fc1, rd32(0x19F00000u), rd32(0x19F00008u));
 	con_skip();
 
 	stage = "fill off";
