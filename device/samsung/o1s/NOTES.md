@@ -154,3 +154,9 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
 - 9008: HSI2C + SLSI S6SY792 touch driver (`bsd/dev/o1s_touch.c`, polled
   HSI2C at 0x105D0000, event protocol from Samsung's sec_ts driver, reports
   through SweetHIDTouch). ADT node /o1s-touch. Not compiled yet.
+- QEMU 200 s run with mockfs ramdisk (sweet-init): no crypto abort any
+  more; panics at IOService.cpp:5130 "Assertion failed: iomediaClass
+  handshake structure not initialized" - the assert is skipped only for
+  the SWEET board macro (a negated guard the 9007 sweep could not match).
+  Patch 9009 extends it to O1S. QEMU is doing its job as the offline
+  bring-up harness.
