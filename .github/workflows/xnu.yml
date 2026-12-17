@@ -23,7 +23,8 @@ on:
       - ".github/workflows/xnu.yml"
 
 concurrency:
-  group: xnu-${{ github.ref }}
+  # push runs build the default config; keep an explicit O1S dispatch separate
+  group: xnu-${{ github.ref }}-${{ inputs.machine_config || 'default' }}
   cancel-in-progress: true
 
 env:
