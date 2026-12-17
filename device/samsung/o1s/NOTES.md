@@ -256,3 +256,12 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   marker shim + XNU a901f5ae + o1s ADT + iOS boot-args rd=ufsroot0 ufsrw=1
   rootrw=1 ignition_level=1 launchd_unsecure_cache=1 ...), SHA256
   c23130ab...8f17.
+- iOS root image BUILT (2026-12-17): ios16-root-o1s.img (16 GiB, tweaks
+  applied) SHA256 c4aad806...6e40; ios16-root-o1s.simg (12.1 GiB sparse)
+  SHA256 774f1c6b...75d3. The image has no mobileactivationd container yet
+  (created at first boot); the Hactivation path comes from the ADT
+  security-status properties.
+- flash-userdata.sh expands .simg with simg2img while streaming (dd cannot
+  write sparse format).
+- Ready to flash: BOOT = shim/out/o1s-ios-boot.img (c23130ab...8f17),
+  userdata = ios16-root-o1s.simg (774f1c6b...75d3).

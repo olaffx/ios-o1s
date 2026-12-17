@@ -13,8 +13,13 @@ img=$1
 	exit 1
 }
 [ -f "$img" ] || { echo "no such file: $img" >&2; exit 1; }
+case "$img" in
+*.simg) command -v simg2img >/dev/null || { echo "need simg2img for sparse images" >&2; exit 1; }
+        expand() { simg2img "$img" -; } ;;
+*)      expand() { cat "$img"; } ;;
+esac
 adb wait-for-device
 echo "streaming $img ($(stat -c %s "$img") bytes) to /dev/block/by-name/userdata ..."
-dd if="$img" bs=4M status=progress | adb shell dd of=/dev/block/by-name/userdata bs=4M
+expand | adb shell dd of=/dev/block/by-name/userdata bs=4M
 adb shell sync
 echo "done"
