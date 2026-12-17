@@ -1,5 +1,13 @@
 # iOS 16 on sweet (Redmi Note 10 Pro, SM7150) - working notes
 
+## o1s port (Samsung Galaxy S21, Exynos 2100) - 2026-12-17
+
+Separate device port in progress: `device/samsung/o1s/` (README, NOTES, docs/PORTING-ANALYSIS.md).
+Phase 1-4 done: upstream analysed, the real SM-G991B researched in recovery (GICv3 at 0x10200000,
+PSCI via hvc, UFS 0x13100000 with 4K sectors, 26 MHz timer INTID 27, bootloader fb 0xfa000000,
+S-Boot boot.img v3), and an isolated o1s boot shim built (`shim-boot-v3.img`). Nothing flashed yet;
+the next step (flashing the BOOT partition) needs the user's confirmation.
+
 ## Agent handoff / active work (2026-10-15, latest)
 
 ### >>> UPDATE 2026-10-18 (read first, then the 10-17 handoff below) <<<

@@ -1,0 +1,111 @@
+# o1s port - engineering notes
+
+## 2026-12-17: Phase 1-4, shim
+
+**Hardware research (actual SM-G991B, TWRP recovery, root adb):**
+
+- UFS is the Samsung Exynos host at `0x13100000` (UFSHCI), **4 KiB logical
+  sectors** (sgdisk: "Sector size (logical/physical): 4096/4096"), LUN0 119 GiB.
+- PSCI is `hvc` (`psci { method = "hvc"; }` in the live FDT) - Exynos runs an
+  EL2 firmware ("uh"). Unlike Qualcomm's `smc`.
+- GICv3 at `0x10200000`/`0x10240000`; timer 26 MHz; virtual timer = PPI 11 =
+  INTID 27 (`/proc/interrupts` GICv3 27 arch_timer).
+- CPU: 4xA55 + 3xA78 + 1xX1 (MPIDR Aff1 = cluster 0/1/2, Aff0 = core).
+- DRAM: ~1.7 GB in the low 4 GB plus the bulk at `0x880000000-0x9FFFFFFFF`,
+  with many reserved holes. XNU phys_base must be chosen from the live
+  reserved-memory map, not hardcoded.
+- Bootloader framebuffer `0xfa000000` (`s3cfb.bootloaderfb`), panel 1080x2400.
+- Boot chain: S-Boot (no `fastboot boot`), boot.img header v3, TWRP recovery
+  header v2 boots fine. Flashing goes through Odin/Heimdall/TWRP.
+- Hardware watchdog `s3c2410_wdt` (cl0 `0x10050000`, cl1 `0x10060000`) is armed
+  by S-Boot (`tmr_margin=80`, `sec_pet=5`).
+
+**Decisions:**
+
+- Keep the upstream `shim/` untouched; the o1s shim is an isolated copy in
+  `device/samsung/o1s/shim/` with all board constants in `board.h`. Upstream
+  behaviour stays intact and the port can diverge freely.
+- PSCI conduit selected by `PSCI_USE_HVC` in `board.h`.
+- The shim reports EL/MPIDR/MMFR0/CNTFRQ/CNTVOFF and disables the watchdog
+  before any probe, so a wrong assumption cannot silently reset the phone.
+- UFS probe keeps upstream's safety rule: the transfer request list is
+  verified to be ours before any doorbell is rung.
+- The XNU device-tree and phys_base will be derived from the live FDT at boot
+  (shim patching ADT properties) rather than hardcoded, because o1s's reserved
+  memory depends on the boot mode.
+
+**Build results:**
+
+- `device/samsung/o1s/shim/build.sh` produces `out/Image` (244 KiB) and
+  `out/shim-boot-v3.img` (258048 bytes) with the Debian cross toolchain;
+  `mkbootimg` v3 accepted it. v2 output needs a DTB argument with this
+  mkbootimg build (documented in build.sh).
+- Host console render test passes.
+- First hardware boot of the shim (user-flashed to BOOT): stuck on the
+  Samsung logo. The watchdog was evidently disabled (no reset), so the shim
+  probably ran but its framebuffer writes are invisible (panel likely
+  command-mode) and the final PSCI reset did not take. Diagnosis is
+  ambiguous without a second output channel.
+
+**Next shim iteration (implemented, not yet flashed):**
+
+- Persistent progress markers: `ufs_mark(code)` writes a 4K block at the tail
+  of the BOOT partition (`"O1SM" u32 code u32 seq u64 cntpct`) after each
+  phase (0x30 UFS, 0x40 MMU, 0x50 PSCI, 0x60 GIC, 0x70 SMP, 0x7f done), so
+  the next boot is diagnosable from TWRP with
+  `dd if=/dev/block/by-name/boot bs=4096 skip=16376 count=1 | strings`
+  even when the screen shows nothing.
+- The final reset now falls back to re-arming the Samsung watchdog
+  (`WDT_CL0_BASE`) if PSCI SYSTEM_RESET returns, so the phone cannot stay
+  stuck.
+- New image SHA256 `dde8cc540479f3524bc40508657f6c9028e3052cfd38fa24299eb6f98fbecd84`.
+- `tools/mkadt-o1s.py`: the o1s Apple Device Tree generator. XNU RAM window
+  defaults to 0x8C0000000 + 2 GiB (inside the range /proc/iomem showed free)
+  and is validated against the live FDT parsed with a minimal in-script FDT
+  parser; 8 CPU nodes (MPIDR 0x000..0x700, clusters 0/1/2), GIC/timer/UFS/fb
+  nodes, iPhone X identity properties. The D22AP /product node needs the
+  iPhone X IPSW artifact (not in git), warned and skipped when absent.
+
+**Not yet done:** the new marker image has not been flashed. Recovery (TWRP)
+is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
+
+## 2026-12-17 (later): XNU platform config
+
+- Local XNU baseline: xnu-8796.141.3 (apple-oss-distributions) in
+  ~/Dokumenty/darwino1s/xnu-8796; all 81 upstream patches applied (only the
+  staged-HFS hunks of 0031/0041 skipped: those sources come from the CI
+  stage scripts). Baseline committed there as 6d14416.
+- o1s patch series in `xnu/patches/`:
+  - `9001-o1s-machine-config.patch`: O1S MACHINE_CONFIG. O1S.h reuses SWEET.h
+    (same generic-ARM GICv3/Group-1 bring-up) and overrides the virtual timer
+    INTID to 27 and declares `O1S_PSCI_USE_HVC`. board_config.h: MAX_CPUS 8,
+    MAX_CPU_CLUSTERS 3. MakeInc.def: O1S machine flags (-march=armv8.2-a+crypto),
+    plain arm64 (the X1/A78/A55 have no PAC). config/MASTER.arm64.o1s = sweet's.
+  - `9002-o1s-psci-hvc.patch`: PSCI CPU_ON via `hvc` on O1S.
+- Both validated with `git apply --check` on the baseline.
+- The GIC base addresses and timer INTID reach the kernel through the ADT
+  (`tools/mkadt-o1s.py`), so the upstream GIC/timer code is reused unchanged.
+- Next: Exynos UFS driver (needs the Samsung/LineageOS exynos2100 kernel
+  source as reference), then ACPM PMIC/keys, HSI2C touch, DECON display.
+- Kernel source for driver reference: `~/Dokumenty/darwino1s/kernel-exynos2100`
+  (haridhayal11/android_kernel_samsung_exynos2100, Samsung 5.4 source for
+  Exynos 2100; UFS = drivers/scsi/ufs/ufs-exynos.c on the UFSHCI core,
+  PMIC = ACPM MFD, DECON/DSIM, SLSI touch, S2MPS23). Not in git.
+
+## 2026-12-17 (later still): UFS root device for XNU
+
+- `9004-o1s-ufs-root-device.patch`: new `bsd/dev/o1s_ufs.c` (Exynos UFS host
+  at 0x13100000, UFSHCI polled command engine reused from sweet_ufs.c,
+  verified-list-before-doorbell safety, bounds-checked writes with ufsrw=1,
+  GPT partition by name, rd=ufsroot0), plus the build/boot wiring
+  (bsd/conf/files, IOKitBSDInit.cpp) and the persistent console log shared
+  with serial_console.c (extended to O1S).
+- Exynos deltas vs sweet: the device reports 4096-byte logical sectors
+  (BSD block size defaults to 4096, no partial-block RMW), the host is
+  DMA-coherent (no cache maintenance), and 64-bit DMA is checked against
+  CAP.64AS before takeover (XNU's heap is above 4 GiB).
+- Validated with git apply --check only; not compiled (a macOS CI run is
+  needed; there is no XNU build on this Linux host).
+- Next driver: ACPM (PMIC/regulators/keys) or HSI2C + SLSI touch, then DECON.
+
+
