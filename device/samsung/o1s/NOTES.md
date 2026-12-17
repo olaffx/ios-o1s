@@ -202,3 +202,26 @@ is intact and the stock boot image is on /sdcard/o1s/boot-stock.img.
   crypto, HFS/mockfs, BSD init and exec of a user binary.
 - Next walls: HFS+ root over the Exynos UFS (driver written), DECON
   display, touch on hardware.
+
+## 2026-12-17: display commit kick (done), power key research (next)
+
+- DECON commit: SHD_REG_UP_REQ at DECON+0x50; writing GLOBAL (bit 31) |
+  all 16 windows re-commits the bootloader's configuration with the new
+  framebuffer content (no register values change). Implemented in the shim
+  probe (marker 0x31 records frame-count deltas before/after and the
+  register values) and in AppleCLCD::present for O1S (patch 9011, DECON
+  mapped once in start(), never in the vsync timer).
+- Power key: it is on the S2MPS23 PMIC, reached only through ACPM (Exynos
+  power-management co-processor). Protocol from
+  drivers/soc/samsung/acpm (kernel-exynos2100):
+  - ACPM IPC registers at 0x15900000 (INTGR0/INTCR0/INTMR0/INTSR0/INTMSR0
+    ...), shared SRAM at 0x2039000 (0x41000), initdata at SRAM+0x8000.
+  - Channel geometry comes from the firmware's initdata at runtime (tx/rx
+    rings with base/size/len and front/rear pointers); commands are 4 u32
+    words in the tx ring, sequence number in cmd[0] bits 16-21
+    (ACPM_IPC_PROTOCOL_SEQ_NUM), doorbell via the INTGR registers.
+  - MFD layer encodes PMIC i2c-style accesses (set_protocol fields
+    TYPE/REG/FUNC/RETURN/DEST in acpm_mfd.c).
+  - The s2mps23 keys driver reads the PWRON register through that MFD bus.
+  Implementing the XNU ACPM client is the next task; the Linux source is
+  the reference and the SRAM geometry must be read at runtime.

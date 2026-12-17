@@ -437,7 +437,16 @@ void shim_main(uint64_t dtb)
 	uint32_t fc0 = rd32(0x19F00004u);
 	delay_ms(20);
 	uint32_t fc1 = rd32(0x19F00004u);
-	mark4(0x31, fc0, fc1, rd32(0x19F00000u), rd32(0x19F00008u));
+	/*
+	 * Re-commit the bootloader's configuration (no register values change):
+	 * global + all window shadow update request. On a command-mode panel
+	 * this is what makes the panel show the updated framebuffer content.
+	 */
+	uint32_t up = rd32(0x19F00050u);
+	wr32(0x19F00050u, up | 0x8000FFFFu);
+	delay_ms(20);
+	uint32_t fc2 = rd32(0x19F00004u);
+	mark4(0x31, fc1 - fc0, fc2 - fc1, up, rd32(0x19F00050u));
 	con_skip();
 
 	stage = "fill off";

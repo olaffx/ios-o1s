@@ -1,0 +1,60 @@
+diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFramebuffer.cpp
+index a62416c..a754db6 100644
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -36,6 +36,11 @@
+  */
+ #include "SweetSurface.h"
+ 
++#if defined(O1S)
++/* osfmk/arm/machine_routines.h, not exported to the IOKit layer */
++extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++#endif
++
+ extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
+ 
+ #if defined(SWEET)
+@@ -114,6 +119,9 @@ public:
+ 	uint8_t       fPending[SWEET_FB_SWAP_REC_SIZE];     /* latest swap, not yet shown */
+ 	bool          fDirty;
+ 	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
++#if defined(O1S)
++	volatile uint32_t *fDecon;    /* Exynos DECON, for the panel commit */
++#endif
+ 	bool          fPowerOff;      /* RequestPowerChange(0) */
+ 	uint32_t      fFadeStep;      /* fade-out steps done while off */
+ 
+@@ -201,6 +209,16 @@ AppleCLCD::start(IOService *provider)
+ 	setProperty("external", false);
+ 	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
+ 	registerService();
++#if defined(O1S)
++	/*
++	 * o1s: the AMOLED panel is command mode, so copying into its memory is
++	 * not enough - DECON has to commit the frame. Map it once here (present
++	 * runs in timer context and must not map). Address: decon_0@0x19F00000
++	 * in the o1s device tree.
++	 */
++	fDecon = (volatile uint32_t *)ml_io_map(0x19F00000, 0x1000);
++	IOLog("SWEET FB: o1s DECON at 0x19F00000 -> %p\n", fDecon);
++#endif
+ 	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u\n",
+ 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH);
+ 	return true;
+@@ -399,6 +417,16 @@ AppleCLCD::present(const uint8_t *rec)
+ 		}
+ 		s->release();
+ 	}
++#if defined(O1S)
++	/*
++	 * Request a DECON shadow update (global + all windows) so the committed
++	 * frame reaches the panel on the next TE. No register values change:
++	 * the bootloader's configuration is re-committed with new memory content.
++	 */
++	if (fDecon != NULL) {
++		fDecon[0x50 / 4] |= 0x8000FFFFu;	/* SHD_REG_UP_REQ */
++	}
++#endif
+ }
+ 
+ bool
